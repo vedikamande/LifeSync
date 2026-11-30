@@ -10,7 +10,7 @@ function SettingsPanel() {
         <div>
           <h2 className="card-title">Workspace settings</h2>
           <p className="card-subtitle">
-            Frontend environment and Task + Habit backend connections
+            Frontend environment and Task, Habit &amp; Goal backend connections
           </p>
         </div>
       </div>
@@ -23,9 +23,10 @@ function SettingsPanel() {
           <div>
             <h3 className="settings-heading">Frontend application</h3>
             <p className="settings-text">
-              Built with React.js, Vite, Lucide icons, and Recharts. Tasks and
-              Habits sync with Flask through <code>src/api/api.js</code>, while
-              Goals and Calendar still use browser <code>localStorage</code>.
+              Built with React.js, Vite, Lucide icons, and Recharts. Tasks,
+              Habits, and Goals sync with Flask through{' '}
+              <code>src/api/api.js</code>, while Calendar Events still use
+              browser <code>localStorage</code>.
             </p>
           </div>
         </div>
@@ -37,8 +38,8 @@ function SettingsPanel() {
           <div>
             <h3 className="settings-heading">Flask REST API (connected)</h3>
             <p className="settings-text">
-              Python Flask endpoints (<code>/api/tasks</code> and{' '}
-              <code>/api/habits</code>) run at{' '}
+              Python Flask endpoints (<code>/api/tasks</code>,{' '}
+              <code>/api/habits</code>, and <code>/api/goals</code>) run at{' '}
               <code>http://127.0.0.1:5000</code> with Flask-CORS enabled.
             </p>
           </div>
@@ -49,10 +50,10 @@ function SettingsPanel() {
             <Database size={16} strokeWidth={1.5} />
           </span>
           <div>
-            <h3 className="settings-heading">SQLite database (tasks &amp; habits)</h3>
+            <h3 className="settings-heading">SQLite database (tasks, habits &amp; goals)</h3>
             <p className="settings-text">
               SQLite persistence in <code>backend/data/lifesync.db</code> stores
-              tasks, habits, and <code>habit_logs</code> across browser
+              tasks, habits, <code>habit_logs</code>, and goals across browser
               refreshes and server restarts.
             </p>
           </div>

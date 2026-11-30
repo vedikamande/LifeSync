@@ -30,7 +30,7 @@ function StatsCards({
     {
       label: 'Active goals',
       value: activeGoals,
-      hint: 'In progress',
+      hint: 'Saved in SQLite',
     },
     {
       label: 'Total habits',

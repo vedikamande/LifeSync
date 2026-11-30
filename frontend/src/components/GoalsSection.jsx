@@ -16,10 +16,18 @@ import GoalStats from './GoalStats.jsx'
 const STATUS_TABS = ['All', ...GOAL_STATUSES]
 
 /**
- * Complete Goal Management workspace with 5 KPI stats, category/status filters, target-date sorting, and CRUD modals.
+ * Complete Goal Management workspace connected to Flask + SQLite via props from HomePage.
+ * Supports 5 KPI stats, category/status filters, target-date sorting, CRUD modals, and error/loading states.
  */
 function GoalsSection({
   goals,
+  isLoading = false,
+  error = '',
+  successMessage = '',
+  pendingGoalIds = [],
+  onRetry,
+  onDismissError,
+  onDismissSuccess,
   onAddGoal,
   onEditGoal,
   onDeleteGoal,
@@ -32,8 +40,14 @@ function GoalsSection({
 
   const [isGoalModalOpen, setIsGoalModalOpen] = useState(false)
   const [editingGoal, setEditingGoal] = useState(null)
+  const [isSubmittingGoal, setIsSubmittingGoal] = useState(false)
+  const [modalError, setModalError] = useState('')
+
   const [detailsGoalId, setDetailsGoalId] = useState(null)
+
   const [goalPendingDelete, setGoalPendingDelete] = useState(null)
+  const [isDeletingGoal, setIsDeletingGoal] = useState(false)
+  const [deleteError, setDeleteError] = useState('')
 
   const filteredGoals = filterGoals(goals, {
     searchQuery,
@@ -59,36 +73,72 @@ function GoalsSection({
 
   function openAddModal() {
     setEditingGoal(null)
+    setModalError('')
     setIsGoalModalOpen(true)
   }
 
   function openEditModal(goal) {
     setDetailsGoalId(null)
     setEditingGoal(goal)
+    setModalError('')
     setIsGoalModalOpen(true)
   }
 
   function closeGoalModal() {
+    if (isSubmittingGoal) return
     setIsGoalModalOpen(false)
     setEditingGoal(null)
+    setModalError('')
   }
 
-  function handleSaveGoal(formData) {
-    if (editingGoal) {
-      onEditGoal(editingGoal.id, formData)
-    } else {
-      onAddGoal(formData)
+  async function handleSaveGoal(formData) {
+    if (isSubmittingGoal) return
+
+    setIsSubmittingGoal(true)
+    setModalError('')
+    try {
+      const result = editingGoal
+        ? await onEditGoal(editingGoal.id, formData)
+        : await onAddGoal(formData)
+
+      if (result && result.ok === false) {
+        setModalError(result.error || 'Could not save goal. Please try again.')
+        return
+      }
+
+      setIsGoalModalOpen(false)
+      setEditingGoal(null)
+    } finally {
+      setIsSubmittingGoal(false)
     }
-    closeGoalModal()
   }
 
-  function handleConfirmDelete() {
-    if (!goalPendingDelete) return
-    onDeleteGoal(goalPendingDelete.id)
-    if (detailsGoalId === goalPendingDelete.id) {
-      setDetailsGoalId(null)
-    }
+  function closeDeleteModal() {
+    if (isDeletingGoal) return
     setGoalPendingDelete(null)
+    setDeleteError('')
+  }
+
+  async function handleConfirmDelete() {
+    if (!goalPendingDelete || isDeletingGoal) return
+
+    setIsDeletingGoal(true)
+    setDeleteError('')
+    try {
+      const result = await onDeleteGoal(goalPendingDelete.id)
+      if (result && result.ok === false) {
+        setDeleteError(
+          result.error || 'Could not delete goal. Please try again.',
+        )
+        return
+      }
+      if (detailsGoalId === goalPendingDelete.id) {
+        setDetailsGoalId(null)
+      }
+      setGoalPendingDelete(null)
+    } finally {
+      setIsDeletingGoal(false)
+    }
   }
 
   function handleClearFilters() {
@@ -103,14 +153,70 @@ function GoalsSection({
       <div className="card-header">
         <div>
           <h2 className="card-title">Goal tracker</h2>
-          <p className="card-subtitle">Milestones, deadlines, and completion</p>
+          <p className="card-subtitle">
+            Synced with Flask &amp; SQLite — milestones, deadlines, and
+            completion
+          </p>
         </div>
 
-        <button type="button" className="btn-primary" onClick={openAddModal}>
+        <button
+          type="button"
+          className="btn-primary"
+          onClick={openAddModal}
+          disabled={isLoading || isSubmittingGoal}
+        >
           <Plus size={16} strokeWidth={1.5} />
           <span>Add goal</span>
         </button>
       </div>
+
+      {isLoading && (
+        <div className="feedback-banner banner-loading task-banner" role="status">
+          <span>Loading goals from Flask database...</span>
+        </div>
+      )}
+
+      {error && (
+        <div className="feedback-banner banner-error task-banner" role="alert">
+          <span>{error}</span>
+          <div className="banner-actions">
+            {onRetry && (
+              <button
+                type="button"
+                className="banner-btn"
+                onClick={onRetry}
+                disabled={isLoading}
+              >
+                Retry
+              </button>
+            )}
+            {onDismissError && (
+              <button
+                type="button"
+                className="banner-btn"
+                onClick={onDismissError}
+              >
+                Dismiss
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {successMessage && (
+        <div className="feedback-banner banner-success task-banner" role="status">
+          <span>{successMessage}</span>
+          {onDismissSuccess && (
+            <button
+              type="button"
+              className="banner-btn"
+              onClick={onDismissSuccess}
+            >
+              Dismiss
+            </button>
+          )}
+        </div>
+      )}
 
       <GoalStats goals={goals} />
 
@@ -192,9 +298,17 @@ function GoalsSection({
         </div>
       </div>
 
-      {goals.length === 0 ? (
+      {isLoading && goals.length === 0 ? (
         <div className="empty-state">
-          <p>No goals yet. Use Add goal to create your first milestone.</p>
+          <p>Fetching your goals...</p>
+        </div>
+      ) : goals.length === 0 ? (
+        <div className="empty-state">
+          <p>
+            {error
+              ? 'Unable to load goals right now. Check the Flask server and click Retry.'
+              : 'No goals yet. Use Add goal to create your first milestone.'}
+          </p>
         </div>
       ) : visibleGoals.length === 0 ? (
         <div className="empty-state">
@@ -215,10 +329,14 @@ function GoalsSection({
             <GoalCard
               key={goal.id}
               goal={goal}
+              isBusy={pendingGoalIds.includes(goal.id)}
               onSetProgress={onSetGoalProgress}
               onViewDetails={(selected) => setDetailsGoalId(selected.id)}
               onEdit={openEditModal}
-              onRequestDelete={setGoalPendingDelete}
+              onRequestDelete={(item) => {
+                setDeleteError('')
+                setGoalPendingDelete(item)
+              }}
             />
           ))}
         </div>
@@ -228,6 +346,8 @@ function GoalsSection({
         <GoalModal
           key={editingGoal ? editingGoal.id : 'new-goal'}
           initialGoal={editingGoal}
+          isSubmitting={isSubmittingGoal}
+          submitError={modalError}
           onSave={handleSaveGoal}
           onClose={closeGoalModal}
         />
@@ -245,9 +365,11 @@ function GoalsSection({
         <ConfirmModal
           title="Delete goal"
           message={`Delete "${goalPendingDelete.title}"? This cannot be undone.`}
-          confirmLabel="Delete goal"
+          confirmLabel={isDeletingGoal ? 'Deleting...' : 'Delete goal'}
+          isConfirming={isDeletingGoal}
+          error={deleteError}
           onConfirm={handleConfirmDelete}
-          onCancel={() => setGoalPendingDelete(null)}
+          onCancel={closeDeleteModal}
         />
       )}
     </section>

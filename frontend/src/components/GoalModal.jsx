@@ -10,8 +10,15 @@ import {
 
 /**
  * Modal form for adding a new goal (starting at 0%) or editing an existing goal.
+ * Disables form inputs while an API request is in flight to prevent duplicate saves.
  */
-function GoalModal({ initialGoal, onSave, onClose }) {
+function GoalModal({
+  initialGoal,
+  isSubmitting = false,
+  submitError = '',
+  onSave,
+  onClose,
+}) {
   const isEditing = Boolean(initialGoal)
 
   const [title, setTitle] = useState(initialGoal?.title ?? '')
@@ -30,20 +37,22 @@ function GoalModal({ initialGoal, onSave, onClose }) {
 
   useEffect(() => {
     function handleKeyDown(event) {
-      if (event.key === 'Escape') {
+      if (event.key === 'Escape' && !isSubmitting) {
         onClose()
       }
     }
 
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [onClose])
+  }, [onClose, isSubmitting])
 
-  const safeProgress = isEditing ? clampProgress(progress) : 0
+  const safeProgress = clampProgress(progress)
   const derivedStatus = getGoalStatus(safeProgress, targetDate)
 
   function handleSubmit(event) {
     event.preventDefault()
+    if (isSubmitting) return
+
     const trimmedTitle = title.trim()
 
     if (!trimmedTitle) {
@@ -63,7 +72,7 @@ function GoalModal({ initialGoal, onSave, onClose }) {
       startDate,
       targetDate,
       progress: safeProgress,
-      status: getGoalStatus(safeProgress, targetDate),
+      status: derivedStatus,
     })
   }
 
@@ -73,7 +82,9 @@ function GoalModal({ initialGoal, onSave, onClose }) {
       role="dialog"
       aria-modal="true"
       aria-labelledby="goal-modal-title"
-      onClick={onClose}
+      onClick={() => {
+        if (!isSubmitting) onClose()
+      }}
     >
       <div className="modal-card" onClick={(event) => event.stopPropagation()}>
         <div className="modal-header">
@@ -84,7 +95,7 @@ function GoalModal({ initialGoal, onSave, onClose }) {
             <p className="modal-subtitle">
               {isEditing
                 ? 'Update goal details, target date, or progress'
-                : 'New goals start at 0% progress'}
+                : 'New goals start at 0% progress and save to SQLite'}
             </p>
           </div>
 
@@ -92,6 +103,7 @@ function GoalModal({ initialGoal, onSave, onClose }) {
             type="button"
             className="icon-btn"
             onClick={onClose}
+            disabled={isSubmitting}
             aria-label="Close goal form"
           >
             <X size={16} strokeWidth={1.5} />
@@ -109,6 +121,7 @@ function GoalModal({ initialGoal, onSave, onClose }) {
               className="form-control"
               placeholder="e.g., Master Python Flask & SQLite"
               value={title}
+              disabled={isSubmitting}
               onChange={(event) => {
                 setTitle(event.target.value)
                 if (error) setError('')
@@ -127,6 +140,7 @@ function GoalModal({ initialGoal, onSave, onClose }) {
               rows={3}
               placeholder="Describe what success looks like..."
               value={description}
+              disabled={isSubmitting}
               onChange={(event) => setDescription(event.target.value)}
             />
           </div>
@@ -139,6 +153,7 @@ function GoalModal({ initialGoal, onSave, onClose }) {
               id="goal-category"
               className="form-control"
               value={category}
+              disabled={isSubmitting}
               onChange={(event) => setCategory(event.target.value)}
             >
               {GOAL_CATEGORIES.map((item) => (
@@ -159,6 +174,7 @@ function GoalModal({ initialGoal, onSave, onClose }) {
                 type="date"
                 className="form-control"
                 value={startDate}
+                disabled={isSubmitting}
                 onChange={(event) => {
                   setStartDate(event.target.value)
                   if (error) setError('')
@@ -175,6 +191,7 @@ function GoalModal({ initialGoal, onSave, onClose }) {
                 type="date"
                 className="form-control"
                 value={targetDate}
+                disabled={isSubmitting}
                 onChange={(event) => {
                   setTargetDate(event.target.value)
                   if (error) setError('')
@@ -183,43 +200,57 @@ function GoalModal({ initialGoal, onSave, onClose }) {
             </div>
           </div>
 
-          {isEditing && (
-            <div className="form-group">
-              <div className="progress-input-header">
-                <label htmlFor="goal-progress" className="form-label">
-                  Progress percentage: <strong>{safeProgress}%</strong>
-                </label>
-                <span
-                  className={`goal-status-badge status-${derivedStatus
-                    .toLowerCase()
-                    .replace(/\s+/g, '-')}`}
-                >
-                  {derivedStatus}
-                </span>
-              </div>
-              <input
-                id="goal-progress"
-                type="range"
-                min="0"
-                max="100"
-                step="5"
-                className="progress-range"
-                value={safeProgress}
-                onChange={(event) =>
-                  setProgress(clampProgress(event.target.value))
-                }
-              />
+          <div className="form-group">
+            <div className="progress-input-header">
+              <label htmlFor="goal-progress" className="form-label">
+                Progress percentage: <strong>{safeProgress}%</strong>
+              </label>
+              <span
+                className={`goal-status-badge status-${derivedStatus
+                  .toLowerCase()
+                  .replace(/\s+/g, '-')}`}
+              >
+                {derivedStatus}
+              </span>
             </div>
+            <input
+              id="goal-progress"
+              type="range"
+              min="0"
+              max="100"
+              step="5"
+              className="progress-range"
+              value={safeProgress}
+              disabled={isSubmitting}
+              onChange={(event) =>
+                setProgress(clampProgress(event.target.value))
+              }
+            />
+          </div>
+
+          {(error || submitError) && (
+            <p className="form-error">{error || submitError}</p>
           )}
 
-          {error && <p className="form-error">{error}</p>}
-
           <div className="modal-actions">
-            <button type="button" className="btn-secondary" onClick={onClose}>
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={onClose}
+              disabled={isSubmitting}
+            >
               Cancel
             </button>
-            <button type="submit" className="btn-primary">
-              {isEditing ? 'Save changes' : 'Save goal'}
+            <button
+              type="submit"
+              className="btn-primary"
+              disabled={isSubmitting}
+            >
+              {isSubmitting
+                ? 'Saving...'
+                : isEditing
+                  ? 'Save changes'
+                  : 'Save goal'}
             </button>
           </div>
         </form>

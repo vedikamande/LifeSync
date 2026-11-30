@@ -1,12 +1,16 @@
 import { useEffect, useState } from 'react'
 import {
   completeHabitApi,
+  createGoalApi,
   createHabitApi,
   createTaskApi,
+  deleteGoalApi,
   deleteHabitApi,
   deleteTaskApi,
+  fetchGoalsApi,
   fetchHabitsApi,
   fetchTasksApi,
+  updateGoalApi,
   updateHabitApi,
   updateTaskApi,
 } from '../api/api.js'
@@ -21,7 +25,6 @@ import TodayTasks from '../components/TodayTasks.jsx'
 import {
   INITIAL_ACTIVITIES,
   INITIAL_EVENTS,
-  INITIAL_GOALS,
 } from '../data/sampleData.js'
 import {
   createActivityRecord,
@@ -35,11 +38,9 @@ import {
 } from '../utils/calendarUtils.js'
 import {
   clampProgress,
-  getGoalStatus,
+  getGoalSummary,
   getTodayDateString,
-  loadGoalsFromStorage,
   normalizeGoal,
-  saveGoalsToStorage,
 } from '../utils/goalUtils.js'
 import {
   getHabitDashboardSummary,
@@ -51,8 +52,8 @@ const OVERVIEW_ACTIVITY_LIMIT = 6
 
 /**
  * Main dashboard workspace.
- * - Task Manager & Habit Tracker: synced with Python Flask + SQLite via src/api/api.js.
- * - Goals, Calendar Events, and Activities: kept on browser localStorage without modification.
+ * - Task Manager, Habit Tracker & Goal Management: synced with Python Flask + SQLite via src/api/api.js.
+ * - Calendar Events and Activities: kept on browser localStorage until their integration phase.
  */
 function HomePage({ activeSection }) {
   // Tasks state (Flask + SQLite source of truth)
@@ -62,15 +63,21 @@ function HomePage({ activeSection }) {
   const [taskSuccessMessage, setTaskSuccessMessage] = useState('')
   const [pendingTaskIds, setPendingTaskIds] = useState([])
 
-  // Habits state (Flask + SQLite source of truth; no localStorage writes or auto-deletion)
+  // Habits state (Flask + SQLite source of truth)
   const [habits, setHabits] = useState([])
   const [isHabitsLoading, setIsHabitsLoading] = useState(true)
   const [habitsError, setHabitsError] = useState('')
   const [habitSuccessMessage, setHabitSuccessMessage] = useState('')
   const [pendingHabitIds, setPendingHabitIds] = useState([])
 
-  // Goals, Calendar Events, and Activities stay on browser localStorage until their integration phase.
-  const [goals, setGoals] = useState(() => loadGoalsFromStorage(INITIAL_GOALS))
+  // Goals state (Flask + SQLite source of truth; no localStorage writes or auto-deletion)
+  const [goals, setGoals] = useState([])
+  const [isGoalsLoading, setIsGoalsLoading] = useState(true)
+  const [goalsError, setGoalsError] = useState('')
+  const [goalSuccessMessage, setGoalSuccessMessage] = useState('')
+  const [pendingGoalIds, setPendingGoalIds] = useState([])
+
+  // Calendar Events and Activities stay on browser localStorage until Calendar integration.
   const [events, setEvents] = useState(() =>
     loadEventsFromStorage(INITIAL_EVENTS),
   )
@@ -137,14 +144,43 @@ function HomePage({ activeSection }) {
     }
   }, [])
 
-  // Auto-hide task success confirmation after 3 seconds.
+  // Fetch all saved goals from GET /api/goals when the dashboard loads.
+  useEffect(() => {
+    let cancelled = false
+
+    fetchGoalsApi()
+      .then((data) => {
+        if (!cancelled) {
+          const list = Array.isArray(data?.goals) ? data.goals : []
+          setGoals(list.map((goal) => normalizeGoal(goal)))
+          setGoalsError('')
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setGoalsError(
+            err.message || 'Failed to load goals from the Flask backend.',
+          )
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setIsGoalsLoading(false)
+        }
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  // Auto-hide success banners after 3 seconds.
   useEffect(() => {
     if (!taskSuccessMessage) return undefined
     const timer = setTimeout(() => setTaskSuccessMessage(''), 3000)
     return () => clearTimeout(timer)
   }, [taskSuccessMessage])
 
-  // Auto-hide habit success confirmation after 3 seconds.
   useEffect(() => {
     if (!habitSuccessMessage) return undefined
     const timer = setTimeout(() => setHabitSuccessMessage(''), 3000)
@@ -152,8 +188,10 @@ function HomePage({ activeSection }) {
   }, [habitSuccessMessage])
 
   useEffect(() => {
-    saveGoalsToStorage(goals)
-  }, [goals])
+    if (!goalSuccessMessage) return undefined
+    const timer = setTimeout(() => setGoalSuccessMessage(''), 3000)
+    return () => clearTimeout(timer)
+  }, [goalSuccessMessage])
 
   useEffect(() => {
     saveEventsToStorage(events)
@@ -168,7 +206,7 @@ function HomePage({ activeSection }) {
     setActivities((prev) => [newEntry, ...prev])
   }
 
-  /* Task Busy & Feedback Helpers */
+  /* Busy & Feedback Helpers */
   function markTaskBusy(taskId) {
     setPendingTaskIds((prev) =>
       prev.includes(taskId) ? prev : [...prev, taskId],
@@ -184,7 +222,6 @@ function HomePage({ activeSection }) {
     setTaskSuccessMessage(message)
   }
 
-  /* Habit Busy & Feedback Helpers */
   function markHabitBusy(habitId) {
     setPendingHabitIds((prev) =>
       prev.includes(habitId) ? prev : [...prev, habitId],
@@ -198,6 +235,21 @@ function HomePage({ activeSection }) {
   function showHabitSuccess(message) {
     setHabitsError('')
     setHabitSuccessMessage(message)
+  }
+
+  function markGoalBusy(goalId) {
+    setPendingGoalIds((prev) =>
+      prev.includes(goalId) ? prev : [...prev, goalId],
+    )
+  }
+
+  function clearGoalBusy(goalId) {
+    setPendingGoalIds((prev) => prev.filter((id) => id !== goalId))
+  }
+
+  function showGoalSuccess(message) {
+    setGoalsError('')
+    setGoalSuccessMessage(message)
   }
 
   /* Task Handlers (Flask + SQLite) */
@@ -332,7 +384,6 @@ function HomePage({ activeSection }) {
     }
   }
 
-  // POST /api/habits -> create a habit in SQLite and prepend returned record.
   async function handleAddHabit(habitData) {
     try {
       const data = await createHabitApi(habitData)
@@ -352,7 +403,6 @@ function HomePage({ activeSection }) {
     }
   }
 
-  // PUT /api/habits/<id> -> update habit name, description, or category in SQLite.
   async function handleEditHabit(habitId, updatedFields) {
     if (pendingHabitIds.includes(habitId)) {
       return { ok: false, error: 'Habit update is already in progress.' }
@@ -377,7 +427,6 @@ function HomePage({ activeSection }) {
     }
   }
 
-  // DELETE /api/habits/<id> -> remove habit & habit_logs from SQLite.
   async function handleDeleteHabit(habitId) {
     if (pendingHabitIds.includes(habitId)) {
       return { ok: false, error: 'Delete is already in progress.' }
@@ -403,7 +452,6 @@ function HomePage({ activeSection }) {
     }
   }
 
-  // POST /api/habits/<id>/complete -> insert unique check-in in SQLite habit_logs.
   async function handleCompleteHabitForDate(habitId, dateKey) {
     if (pendingHabitIds.includes(habitId)) return
 
@@ -419,9 +467,7 @@ function HomePage({ activeSection }) {
         'Habit completed',
         `Checked off "${updatedHabit.name}" on ${dateKey} (${updatedHabit.streakDays} day streak)`,
       )
-      showHabitSuccess(
-        `Checked in "${updatedHabit.name}" for ${dateKey}.`,
-      )
+      showHabitSuccess(`Checked in "${updatedHabit.name}" for ${dateKey}.`)
     } catch (err) {
       setHabitsError(err.message || 'Could not mark habit completed.')
     } finally {
@@ -429,31 +475,131 @@ function HomePage({ activeSection }) {
     }
   }
 
-  /* Goal Handlers (localStorage - unchanged) */
-  function handleAddGoal(goalData) {
-    const newGoal = normalizeGoal({
-      id: Date.now(),
-      ...goalData,
-      progress: 0,
-    })
-    setGoals((prev) => [newGoal, ...prev])
-    pushActivity(
-      'goal',
-      'Goal created',
-      `Created "${newGoal.title}" (${newGoal.category})`,
-    )
+  /* Goal Handlers (Flask + SQLite) */
+  async function handleRetryLoadGoals() {
+    setIsGoalsLoading(true)
+    setGoalsError('')
+    try {
+      const data = await fetchGoalsApi()
+      const list = Array.isArray(data?.goals) ? data.goals : []
+      setGoals(list.map((goal) => normalizeGoal(goal)))
+    } catch (err) {
+      setGoalsError(
+        err.message || 'Failed to load goals from the Flask backend.',
+      )
+    } finally {
+      setIsGoalsLoading(false)
+    }
   }
 
-  function handleEditGoal(goalId, updatedFields) {
+  // POST /api/goals -> save a new goal in SQLite and prepend returned record.
+  async function handleAddGoal(goalData) {
+    try {
+      const data = await createGoalApi({
+        ...goalData,
+        progress: clampProgress(goalData.progress),
+      })
+      const createdGoal = normalizeGoal(data.goal)
+      setGoals((prev) => [createdGoal, ...prev])
+      pushActivity(
+        'goal',
+        'Goal created',
+        `Created "${createdGoal.title}" (${createdGoal.category})`,
+      )
+      showGoalSuccess('Goal saved to SQLite.')
+      return { ok: true }
+    } catch (err) {
+      const message = err.message || 'Could not save goal to the server.'
+      setGoalsError(message)
+      return { ok: false, error: message }
+    }
+  }
+
+  // PUT /api/goals/<id> -> update goal information and refresh status in SQLite.
+  async function handleEditGoal(goalId, updatedFields) {
+    if (pendingGoalIds.includes(goalId)) {
+      return { ok: false, error: 'Goal update is already in progress.' }
+    }
+
+    const target = goals.find((goal) => goal.id === goalId)
+    markGoalBusy(goalId)
+    try {
+      const payload = {
+        ...updatedFields,
+        ...(updatedFields.progress !== undefined
+          ? { progress: clampProgress(updatedFields.progress) }
+          : {}),
+      }
+      const data = await updateGoalApi(goalId, payload)
+      const updatedGoal = normalizeGoal(data.goal)
+      setGoals((prev) =>
+        prev.map((goal) => (goal.id === goalId ? updatedGoal : goal)),
+      )
+
+      if (target && updatedGoal.progress !== target.progress) {
+        pushActivity(
+          'goal',
+          updatedGoal.status === 'Completed'
+            ? 'Goal completed'
+            : 'Goal progress updated',
+          `"${updatedGoal.title}" moved from ${target.progress}% to ${updatedGoal.progress}%`,
+        )
+      }
+      showGoalSuccess('Goal updated.')
+      return { ok: true }
+    } catch (err) {
+      const message = err.message || 'Could not update goal.'
+      setGoalsError(message)
+      return { ok: false, error: message }
+    } finally {
+      clearGoalBusy(goalId)
+    }
+  }
+
+  // DELETE /api/goals/<id> -> remove goal from SQLite.
+  async function handleDeleteGoal(goalId) {
+    if (pendingGoalIds.includes(goalId)) {
+      return { ok: false, error: 'Delete is already in progress.' }
+    }
+
+    const target = goals.find((goal) => goal.id === goalId)
+    markGoalBusy(goalId)
+    try {
+      await deleteGoalApi(goalId)
+      setGoals((prev) => prev.filter((goal) => goal.id !== goalId))
+
+      if (target) {
+        pushActivity('goal', 'Goal deleted', `Removed "${target.title}"`)
+      }
+      showGoalSuccess('Goal deleted.')
+      return { ok: true }
+    } catch (err) {
+      const message = err.message || 'Could not delete goal.'
+      setGoalsError(message)
+      return { ok: false, error: message }
+    } finally {
+      clearGoalBusy(goalId)
+    }
+  }
+
+  // PUT /api/goals/<id> -> persist clamped progress (0-100) and auto-complete at 100%.
+  async function handleSetGoalProgress(goalId, rawProgress) {
+    if (pendingGoalIds.includes(goalId)) return
+
     const target = goals.find((goal) => goal.id === goalId)
     if (!target) return
 
-    const updatedGoal = normalizeGoal({ ...target, ...updatedFields })
-    setGoals((prev) =>
-      prev.map((goal) => (goal.id === goalId ? updatedGoal : goal)),
-    )
+    const nextProgress = clampProgress(rawProgress)
+    if (nextProgress === target.progress) return
 
-    if (updatedGoal.progress !== target.progress) {
+    markGoalBusy(goalId)
+    try {
+      const data = await updateGoalApi(goalId, { progress: nextProgress })
+      const updatedGoal = normalizeGoal(data.goal)
+      setGoals((prev) =>
+        prev.map((goal) => (goal.id === goalId ? updatedGoal : goal)),
+      )
+
       pushActivity(
         'goal',
         updatedGoal.status === 'Completed'
@@ -461,39 +607,16 @@ function HomePage({ activeSection }) {
           : 'Goal progress updated',
         `"${updatedGoal.title}" moved from ${target.progress}% to ${updatedGoal.progress}%`,
       )
+      showGoalSuccess(
+        updatedGoal.progress === 100
+          ? `Goal "${updatedGoal.title}" marked Completed!`
+          : `Progress updated to ${updatedGoal.progress}%.`,
+      )
+    } catch (err) {
+      setGoalsError(err.message || 'Could not update goal progress.')
+    } finally {
+      clearGoalBusy(goalId)
     }
-  }
-
-  function handleDeleteGoal(goalId) {
-    const target = goals.find((goal) => goal.id === goalId)
-    setGoals((prev) => prev.filter((goal) => goal.id !== goalId))
-
-    if (target) {
-      pushActivity('goal', 'Goal deleted', `Removed "${target.title}"`)
-    }
-  }
-
-  function handleSetGoalProgress(goalId, rawProgress) {
-    const target = goals.find((goal) => goal.id === goalId)
-    if (!target) return
-
-    const nextProgress = clampProgress(rawProgress)
-    if (nextProgress === target.progress) return
-
-    const nextStatus = getGoalStatus(nextProgress, target.targetDate)
-    setGoals((prev) =>
-      prev.map((goal) =>
-        goal.id === goalId
-          ? { ...goal, progress: nextProgress, status: nextStatus }
-          : goal,
-      ),
-    )
-
-    pushActivity(
-      'goal',
-      nextStatus === 'Completed' ? 'Goal completed' : 'Goal progress updated',
-      `"${target.title}" moved from ${target.progress}% to ${nextProgress}%`,
-    )
   }
 
   /* Calendar Event Handlers (localStorage - unchanged) */
@@ -534,15 +657,13 @@ function HomePage({ activeSection }) {
     }
   }
 
-  // Real task & habit statistics calculated directly from SQLite backend state.
+  // Real statistics calculated directly from SQLite Tasks, Habits, and Goals state.
   const todayKey = getTodayDateString()
   const totalTasks = tasks.length
   const completedTasks = tasks.filter((task) => task.completed).length
   const pendingTasks = totalTasks - completedTasks
-  const activeGoals = goals.filter(
-    (goal) => getGoalStatus(goal.progress) !== 'Completed',
-  ).length
 
+  const goalSummary = getGoalSummary(goals, todayKey)
   const habitSummary = getHabitDashboardSummary(habits, todayKey)
   const habitWeeklyProgress = getWeeklyHabitProgress(habits, todayKey)
 
@@ -555,7 +676,7 @@ function HomePage({ activeSection }) {
             totalTasks={totalTasks}
             completedTasks={completedTasks}
             pendingTasks={pendingTasks}
-            activeGoals={activeGoals}
+            activeGoals={goalSummary.active}
             totalHabits={habitSummary.total}
             completedHabitsToday={habitSummary.completedToday}
             pendingHabitsToday={habitSummary.pending}
@@ -582,6 +703,13 @@ function HomePage({ activeSection }) {
             />
             <GoalsSection
               goals={goals}
+              isLoading={isGoalsLoading}
+              error={goalsError}
+              successMessage={goalSuccessMessage}
+              pendingGoalIds={pendingGoalIds}
+              onRetry={handleRetryLoadGoals}
+              onDismissError={() => setGoalsError('')}
+              onDismissSuccess={() => setGoalSuccessMessage('')}
               onAddGoal={handleAddGoal}
               onEditGoal={handleEditGoal}
               onDeleteGoal={handleDeleteGoal}
@@ -649,6 +777,13 @@ function HomePage({ activeSection }) {
       {activeSection === 'goals' && (
         <GoalsSection
           goals={goals}
+          isLoading={isGoalsLoading}
+          error={goalsError}
+          successMessage={goalSuccessMessage}
+          pendingGoalIds={pendingGoalIds}
+          onRetry={handleRetryLoadGoals}
+          onDismissError={() => setGoalsError('')}
+          onDismissSuccess={() => setGoalSuccessMessage('')}
           onAddGoal={handleAddGoal}
           onEditGoal={handleEditGoal}
           onDeleteGoal={handleDeleteGoal}

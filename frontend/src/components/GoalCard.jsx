@@ -13,10 +13,12 @@ import {
 } from '../utils/goalUtils.js'
 
 /**
- * Individual goal card with category dot, status/deadline tags, progress bar, and actions.
+ * Individual goal card with category dot, status/deadline tags, progress bar,
+ * busy-state request locks, and edit/delete actions.
  */
 function GoalCard({
   goal,
+  isBusy = false,
   onSetProgress,
   onViewDetails,
   onEdit,
@@ -82,6 +84,7 @@ function GoalCard({
             type="button"
             className="action-btn"
             onClick={() => onEdit(goal)}
+            disabled={isBusy}
             aria-label={`Edit ${goal.title}`}
             title="Edit goal"
           >
@@ -92,6 +95,7 @@ function GoalCard({
             type="button"
             className="action-btn action-btn-danger"
             onClick={() => onRequestDelete(goal)}
+            disabled={isBusy}
             aria-label={`Delete ${goal.title}`}
             title="Delete goal"
           >
@@ -124,7 +128,7 @@ function GoalCard({
               type="button"
               className="step-btn"
               onClick={() => onSetProgress(goal.id, goal.progress - 10)}
-              disabled={goal.progress <= 0}
+              disabled={isBusy || goal.progress <= 0}
               aria-label={`Decrease progress for ${goal.title}`}
             >
               <Minus size={14} strokeWidth={1.5} />
@@ -134,7 +138,7 @@ function GoalCard({
               type="button"
               className="step-btn"
               onClick={() => onSetProgress(goal.id, goal.progress + 10)}
-              disabled={goal.progress >= 100}
+              disabled={isBusy || goal.progress >= 100}
               aria-label={`Increase progress for ${goal.title}`}
             >
               <Plus size={14} strokeWidth={1.5} />
@@ -163,6 +167,7 @@ function GoalCard({
           step="5"
           className="progress-range compact-range"
           value={goal.progress}
+          disabled={isBusy}
           onChange={(event) => onSetProgress(goal.id, Number(event.target.value))}
           aria-label={`Adjust progress slider for ${goal.title}`}
         />

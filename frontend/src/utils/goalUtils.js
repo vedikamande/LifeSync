@@ -234,8 +234,9 @@ export function filterGoals(
   const normalizedQuery = searchQuery.trim().toLowerCase()
 
   return goals.filter((goal) => {
+    const title = String(goal.title || '').toLowerCase()
     const matchesSearch =
-      !normalizedQuery || goal.title.toLowerCase().includes(normalizedQuery)
+      !normalizedQuery || title.includes(normalizedQuery)
 
     const category = normalizeGoalCategory(goal.category)
     const matchesCategory =
