@@ -1,7 +1,16 @@
 /**
- * Displays dynamic summary figures computed from live tasks (SQLite) and goals state.
+ * Displays dynamic summary figures computed from live SQLite Tasks & Habits and Goals state.
  */
-function StatsCards({ totalTasks, completedTasks, pendingTasks, activeGoals }) {
+function StatsCards({
+  totalTasks,
+  completedTasks,
+  pendingTasks,
+  activeGoals,
+  totalHabits = 0,
+  completedHabitsToday = 0,
+  pendingHabitsToday = 0,
+  weeklyHabitPercentage = 0,
+}) {
   const cards = [
     {
       label: 'Total tasks',
@@ -22,6 +31,26 @@ function StatsCards({ totalTasks, completedTasks, pendingTasks, activeGoals }) {
       label: 'Active goals',
       value: activeGoals,
       hint: 'In progress',
+    },
+    {
+      label: 'Total habits',
+      value: totalHabits,
+      hint: 'Saved in SQLite',
+    },
+    {
+      label: 'Habits completed today',
+      value: completedHabitsToday,
+      hint: 'Checked in today',
+    },
+    {
+      label: 'Habits pending today',
+      value: pendingHabitsToday,
+      hint: 'Remaining today',
+    },
+    {
+      label: 'Overall weekly progress',
+      value: `${weeklyHabitPercentage}%`,
+      hint: 'Mon–Sun habit rate',
     },
   ]
 

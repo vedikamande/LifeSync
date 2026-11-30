@@ -4,8 +4,15 @@ import { HABIT_CATEGORIES } from '../utils/habitUtils.js'
 
 /**
  * Modal form for creating a new habit or editing an existing habit.
+ * Disables form inputs while an API request is in flight to prevent duplicate saves.
  */
-function HabitModal({ initialHabit, onSave, onClose }) {
+function HabitModal({
+  initialHabit,
+  isSubmitting = false,
+  submitError = '',
+  onSave,
+  onClose,
+}) {
   const isEditing = Boolean(initialHabit)
 
   const [name, setName] = useState(initialHabit?.name ?? '')
@@ -17,17 +24,19 @@ function HabitModal({ initialHabit, onSave, onClose }) {
 
   useEffect(() => {
     function handleKeyDown(event) {
-      if (event.key === 'Escape') {
+      if (event.key === 'Escape' && !isSubmitting) {
         onClose()
       }
     }
 
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [onClose])
+  }, [onClose, isSubmitting])
 
   function handleSubmit(event) {
     event.preventDefault()
+    if (isSubmitting) return
+
     const trimmedName = name.trim()
 
     if (!trimmedName) {
@@ -48,7 +57,9 @@ function HabitModal({ initialHabit, onSave, onClose }) {
       role="dialog"
       aria-modal="true"
       aria-labelledby="habit-modal-title"
-      onClick={onClose}
+      onClick={() => {
+        if (!isSubmitting) onClose()
+      }}
     >
       <div className="modal-card" onClick={(event) => event.stopPropagation()}>
         <div className="modal-header">
@@ -59,7 +70,7 @@ function HabitModal({ initialHabit, onSave, onClose }) {
             <p className="modal-subtitle">
               {isEditing
                 ? 'Update the habit name, notes, or category'
-                : 'Create a daily habit to build your streak'}
+                : 'Create a daily habit saved in SQLite to build your streak'}
             </p>
           </div>
 
@@ -67,6 +78,7 @@ function HabitModal({ initialHabit, onSave, onClose }) {
             type="button"
             className="icon-btn"
             onClick={onClose}
+            disabled={isSubmitting}
             aria-label="Close habit form"
           >
             <X size={16} strokeWidth={1.5} />
@@ -84,6 +96,7 @@ function HabitModal({ initialHabit, onSave, onClose }) {
               className="form-control"
               placeholder="e.g., Morning walk"
               value={name}
+              disabled={isSubmitting}
               onChange={(event) => {
                 setName(event.target.value)
                 if (error) setError('')
@@ -103,6 +116,7 @@ function HabitModal({ initialHabit, onSave, onClose }) {
               rows={3}
               placeholder="Add routine details or daily target..."
               value={description}
+              disabled={isSubmitting}
               onChange={(event) => setDescription(event.target.value)}
             />
           </div>
@@ -115,6 +129,7 @@ function HabitModal({ initialHabit, onSave, onClose }) {
               id="habit-category"
               className="form-control"
               value={category}
+              disabled={isSubmitting}
               onChange={(event) => setCategory(event.target.value)}
             >
               {HABIT_CATEGORIES.map((item) => (
@@ -125,12 +140,27 @@ function HabitModal({ initialHabit, onSave, onClose }) {
             </select>
           </div>
 
+          {submitError && <p className="form-error">{submitError}</p>}
+
           <div className="modal-actions">
-            <button type="button" className="btn-secondary" onClick={onClose}>
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={onClose}
+              disabled={isSubmitting}
+            >
               Cancel
             </button>
-            <button type="submit" className="btn-primary">
-              {isEditing ? 'Save changes' : 'Save habit'}
+            <button
+              type="submit"
+              className="btn-primary"
+              disabled={isSubmitting}
+            >
+              {isSubmitting
+                ? 'Saving...'
+                : isEditing
+                  ? 'Save changes'
+                  : 'Save habit'}
             </button>
           </div>
         </form>

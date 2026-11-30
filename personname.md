@@ -3,81 +3,86 @@
 ## Overview
 **LifeSync** is a full-stack personal productivity dashboard built with **React.js + Vite** on the frontend and **Python Flask + SQLite** on the backend.
 
-This documentation covers **Task Manager Integration (Flask + SQLite)**, where the **Task Manager** module communicates with Flask REST APIs backed by `backend/data/lifesync.db`, while **Habit Tracker**, **Goal Management**, and **Calendar** continue using browser `localStorage` without modification.
+This document reflects **Phase 9 Part 3: Habit Tracker Integration** (alongside the already-integrated **Task Manager**), where both **Tasks** and **Habits** communicate with Flask REST APIs backed by `backend/data/lifesync.db`, while **Goal Management** and **Calendar** continue using browser `localStorage` without modification.
 
 ---
 
-## Task Manager Integration Changes
+## Habit Tracker Integration Changes
 
-### 1. Frontend Files Updated
-- `frontend/src/api/api.js`: Centralized Fetch API helper configured with `API_BASE_URL = 'http://127.0.0.1:5000'`, structured `ApiError` error handling, and task CRUD helpers (`fetchTasksApi`, `createTaskApi`, `updateTaskApi`, `deleteTaskApi`).
+### 1. Frontend Files Created & Modified
+- `frontend/src/api/api.js` (reused): Provides `fetchHabitsApi`, `createHabitApi`, `updateHabitApi`, `deleteHabitApi`, `completeHabitApi`, `fetchHabitHistoryApi`, and `fetchHabitStatusApi` targeting `http://127.0.0.1:5000`.
 - `frontend/src/pages/HomePage.jsx`:
-  - Fetches tasks on initial mount from `GET /api/tasks`.
-  - Connects `handleAddTask` (`POST /api/tasks`), `handleEditTask` (`PUT /api/tasks/<id>`), `handleToggleTask` (`PUT /api/tasks/<id>`), and `handleDeleteTask` (`DELETE /api/tasks/<id>`).
-  - Tracks loading, API error, success feedback, and `pendingTaskIds` to prevent duplicate requests.
-  - Calculates live dashboard statistics (`totalTasks`, `completedTasks`, `pendingTasks`) directly from SQLite-backed `tasks` state.
-  - Preserves existing `localStorage` data untouched (does not write new task records to `localStorage`, delete legacy keys, or auto-migrate without user choice).
-  - Keeps **Habit Tracker**, **Goal Management**, and **Calendar Events** on `localStorage` unchanged.
-- `frontend/src/components/TodayTasks.jsx`: Displays loading, API error (with **Retry**), and success banners; awaits async save/delete operations before closing modals; prevents duplicate form/delete submissions; updates subtitle to `Synced with Flask & SQLite`.
-- `frontend/src/components/TaskModal.jsx`: Accepts `isSubmitting` and `submitError` props to disable controls during save and preserve form inputs on API errors.
-- `frontend/src/components/TaskItem.jsx`: Accepts `isBusy` prop to disable checkbox, edit, and delete buttons while an API call for that task is in progress.
-- `frontend/src/components/ConfirmModal.jsx`: Accepts optional `isConfirming` and `error` props to prevent duplicate delete requests.
-- `frontend/src/components/StatsCards.jsx`: Displays `Total tasks`, `Completed tasks`, `Pending tasks`, and `Active goals` using live SQLite task counts.
-- `frontend/src/utils/taskUtils.js`: Preserves search, status (`All`, `Pending`, `Completed`), and priority (`All`, `High`, `Medium`, `Low`) filtering for database tasks.
-- `frontend/src/components/SettingsPanel.jsx` & `frontend/src/styles/global.css`: Updated settings info and disabled/banner styles.
+  - Fetches habits and `habit_logs` from `GET /api/habits` on initial load and normalizes them with `normalizeHabit`.
+  - Connects `handleAddHabit` (`POST /api/habits`), `handleEditHabit` (`PUT /api/habits/<id>`), `handleDeleteHabit` (`DELETE /api/habits/<id>`), and `handleCompleteHabitForDate` (`POST /api/habits/<id>/complete`).
+  - Tracks loading (`isHabitsLoading`), error (`habitsError`), success (`habitSuccessMessage`), and `pendingHabitIds` to prevent duplicate requests.
+  - Preserves existing `localStorage` keys untouched (no writes to `lifesync_habits`, no automatic `localStorage` deletion).
+  - Keeps **Task Manager** on Flask + SQLite and **Goals** / **Calendar Events** on `localStorage` untouched.
+- `frontend/src/components/HabitTracker.jsx`: Displays loading, API error (with **Retry** and **Dismiss**), and success banners; awaits async save/delete calls before closing modals; displays Monday–Sunday weekly progress bar and integrates `HabitHistoryModal`.
+- `frontend/src/components/HabitModal.jsx`: Supports `isSubmitting` and `submitError` props to disable controls during save and block duplicate form submission.
+- `frontend/src/components/HabitCard.jsx`: Displays current streak (`streakDays`), total completed days (`completedDates.length`), Monday–Sunday check-in strip, busy-state button locks (`isBusy`), and History modal button.
+- `frontend/src/components/HabitHistoryModal.jsx` & `frontend/src/styles/habits.css`: Queries `GET /api/habits/<id>/history` from Flask to display SQLite `habit_logs` completion history, total completions, and streak count.
+- `frontend/src/components/StatsCards.jsx`: Displays live SQLite dashboard counts for both Tasks and Habits (`Total habits`, `Habits completed today`, `Habits pending today`, `Overall weekly progress`).
+- `frontend/src/components/SettingsPanel.jsx`: Updated workspace settings copy to reflect Task and Habit Flask + SQLite connections.
 
 ---
 
 ## Architecture & Sequence Diagrams
 
-### Task Manager Full-Stack Architecture
+### Tasks + Habits Full-Stack Architecture
 ```mermaid
 flowchart LR
-    UI["TodayTasks.jsx / TaskModal.jsx / TaskItem.jsx"] -->|"Callbacks & State"| Home["HomePage.jsx"]
-    Home -->|"fetchTasksApi / createTaskApi / updateTaskApi / deleteTaskApi"| ApiClient["src/api/api.js (http://127.0.0.1:5000)"]
-    ApiClient -->|"REST JSON + CORS"| Flask["backend/app.py & backend/routes/tasks.py"]
-    Flask -->|"Parameterized SQL"| DB["backend/data/lifesync.db (tasks table)"]
-    Home -->|"Other Modules (Unchanged)"| Local["localStorage: Habits, Goals, Calendar, Activities"]
+    TasksUI["TodayTasks.jsx"] --> Home["HomePage.jsx"]
+    HabitsUI["HabitTracker.jsx / HabitHistoryModal.jsx"] --> Home
+    Home -->|"src/api/api.js (Fetch JSON)"| Flask["Flask API (:5000) + CORS"]
+    Flask --> TasksRoute["/api/tasks"]
+    Flask --> HabitsRoute["/api/habits (+ /complete, /history, /status)"]
+    TasksRoute --> DB["backend/data/lifesync.db (tasks)"]
+    HabitsRoute --> DB2["backend/data/lifesync.db (habits, habit_logs)"]
+    Home -->|"Unchanged"| Local["localStorage: Goals, Calendar, Activities"]
 ```
 
-### Task CRUD & Duplicate-Submit Protection Flow
+### Daily Check-In & Duplicate Prevention Sequence
 ```mermaid
 sequenceDiagram
     participant User
-    participant Modal as TaskModal / TodayTasks
+    participant Card as HabitCard.jsx
     participant Home as HomePage.jsx
     participant API as src/api/api.js
-    participant Flask as Flask + SQLite
+    participant Flask as Flask + SQLite (habit_logs)
 
-    User->>Modal: Submit Add / Edit / Toggle / Delete
-    Modal->>Modal: Lock button (isSubmitting / isBusy)
-    Modal->>Home: Await task handler
-    Home->>API: Fetch JSON (POST / PUT / DELETE /api/tasks)
-    API->>Flask: HTTP Request
-    alt 2xx Success
-        Flask-->>API: JSON task payload
-        API-->>Home: Updated task
-        Home->>Home: Update tasks state & dashboard stats
-        Modal->>Modal: Unlock & close modal
-    else Network or HTTP Error
-        Flask-->>API: Error JSON or connection failure
-        API-->>Home: Throw ApiError
-        Home-->>Modal: Return error message
-        Modal->>Modal: Keep modal open, show error, re-enable button
+    User->>Card: Click check-in for selected date
+    Card->>Home: onCompleteHabitForDate(habit.id, selectedDate)
+    Home->>Home: Add habit.id to pendingHabitIds (lock button)
+    Home->>API: POST /api/habits/{id}/complete { date }
+    API->>Flask: INSERT INTO habit_logs (UNIQUE habit_id, completion_date)
+    alt New check-in (201 Created)
+        Flask-->>Home: Updated habit (completedDates, streakDays)
+        Home->>Home: Normalize habit & recalculate weekly progress + stats
+    else Duplicate check-in (409 Conflict) or Error
+        Flask-->>Home: Error JSON
+        Home->>Home: Show error banner without corrupting state
     end
+    Home->>Home: Remove habit.id from pendingHabitIds
 ```
 
 ---
 
-## Task Manager API Contracts (`http://127.0.0.1:5000`)
+## Habit Tracker API Contracts (`http://127.0.0.1:5000`)
 
-- **`GET /api/tasks`** → `200 OK`
-  - Response: `{ "tasks": [ { "id", "title", "description", "status", "completed", "priority", "dueDate", "category", "createdAt" } ], "count": number }`
-- **`POST /api/tasks`** → `201 Created`
-  - Body: `{ "title", "description", "priority", "dueDate", "category" }`
-  - Response: `{ "message": "Task created successfully.", "task": { ... } }`
-- **`PUT /api/tasks/<id>`** → `200 OK`
-  - Body: Partial or full task fields (`title`, `description`, `priority`, `dueDate`, `category`, `completed` or `status`)
-  - Response: `{ "message": "Task updated successfully.", "task": { ... } }`
-- **`DELETE /api/tasks/<id>`** → `200 OK`
-  - Response: `{ "message": "Task deleted successfully.", "deletedId": number }`
+- **`GET /api/habits`** → `200 OK`
+  - Response: `{ "habits": [ { "id", "name", "description", "category", "completedDates", "streakDays", "completed", "createdAt" } ], "count": number }`
+- **`POST /api/habits`** → `201 Created`
+  - Body: `{ "name", "description", "category" }`
+  - Response: `{ "message": "Habit created successfully.", "habit": { ... } }`
+- **`PUT /api/habits/<id>`** → `200 OK`
+  - Body: Partial or full habit fields (`name`, `description`, `category`)
+  - Response: `{ "message": "Habit updated successfully.", "habit": { ... } }`
+- **`DELETE /api/habits/<id>`** → `200 OK`
+  - Response: `{ "message": "Habit deleted successfully.", "deletedId": number }`
+- **`POST /api/habits/<id>/complete`** → `201 Created` / `409 Conflict`
+  - Body: `{ "date": "YYYY-MM-DD" }`
+  - Response: `{ "message": "...", "log": { "id", "habitId", "completionDate", "completed" }, "habit": { ... } }`
+- **`GET /api/habits/<id>/history`** → `200 OK`
+  - Response: `{ "habitId", "habitName", "history": [ { "id", "habitId", "completionDate", "completed" } ], "totalCompletions": number, "streakDays": number }`
+- **`GET /api/habits/<id>/status?date=YYYY-MM-DD`** → `200 OK`
+  - Response: `{ "habitId", "habitName", "date", "completed": boolean, "streakDays": number }`

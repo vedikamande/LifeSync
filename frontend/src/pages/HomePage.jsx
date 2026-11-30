@@ -1,8 +1,13 @@
 import { useEffect, useState } from 'react'
 import {
+  completeHabitApi,
+  createHabitApi,
   createTaskApi,
+  deleteHabitApi,
   deleteTaskApi,
+  fetchHabitsApi,
   fetchTasksApi,
+  updateHabitApi,
   updateTaskApi,
 } from '../api/api.js'
 import CalendarSection from '../components/CalendarSection.jsx'
@@ -17,7 +22,6 @@ import {
   INITIAL_ACTIVITIES,
   INITIAL_EVENTS,
   INITIAL_GOALS,
-  INITIAL_HABITS,
 } from '../data/sampleData.js'
 import {
   createActivityRecord,
@@ -32,36 +36,40 @@ import {
 import {
   clampProgress,
   getGoalStatus,
+  getTodayDateString,
   loadGoalsFromStorage,
   normalizeGoal,
   saveGoalsToStorage,
 } from '../utils/goalUtils.js'
 import {
-  loadHabitsFromStorage,
-  markHabitCompletedForDate,
+  getHabitDashboardSummary,
+  getWeeklyHabitProgress,
   normalizeHabit,
-  saveHabitsToStorage,
 } from '../utils/habitUtils.js'
 
 const OVERVIEW_ACTIVITY_LIMIT = 6
 
 /**
  * Main dashboard workspace.
- * - Task Manager: synced with Python Flask + SQLite via src/api/api.js (no localStorage for new tasks).
- * - Habits, Goals, Calendar Events, and Activities: kept on browser localStorage without modification.
+ * - Task Manager & Habit Tracker: synced with Python Flask + SQLite via src/api/api.js.
+ * - Goals, Calendar Events, and Activities: kept on browser localStorage without modification.
  */
 function HomePage({ activeSection }) {
-  // Tasks come exclusively from the Flask + SQLite backend.
+  // Tasks state (Flask + SQLite source of truth)
   const [tasks, setTasks] = useState([])
   const [isTasksLoading, setIsTasksLoading] = useState(true)
   const [tasksError, setTasksError] = useState('')
   const [taskSuccessMessage, setTaskSuccessMessage] = useState('')
   const [pendingTaskIds, setPendingTaskIds] = useState([])
 
-  // Other modules stay on browser localStorage until their integration phase.
-  const [habits, setHabits] = useState(() =>
-    loadHabitsFromStorage(INITIAL_HABITS),
-  )
+  // Habits state (Flask + SQLite source of truth; no localStorage writes or auto-deletion)
+  const [habits, setHabits] = useState([])
+  const [isHabitsLoading, setIsHabitsLoading] = useState(true)
+  const [habitsError, setHabitsError] = useState('')
+  const [habitSuccessMessage, setHabitSuccessMessage] = useState('')
+  const [pendingHabitIds, setPendingHabitIds] = useState([])
+
+  // Goals, Calendar Events, and Activities stay on browser localStorage until their integration phase.
   const [goals, setGoals] = useState(() => loadGoalsFromStorage(INITIAL_GOALS))
   const [events, setEvents] = useState(() =>
     loadEventsFromStorage(INITIAL_EVENTS),
@@ -99,6 +107,36 @@ function HomePage({ activeSection }) {
     }
   }, [])
 
+  // Fetch all saved habits and logs from GET /api/habits when the dashboard loads.
+  useEffect(() => {
+    let cancelled = false
+
+    fetchHabitsApi()
+      .then((data) => {
+        if (!cancelled) {
+          const list = Array.isArray(data?.habits) ? data.habits : []
+          setHabits(list.map((habit) => normalizeHabit(habit)))
+          setHabitsError('')
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setHabitsError(
+            err.message || 'Failed to load habits from the Flask backend.',
+          )
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setIsHabitsLoading(false)
+        }
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
   // Auto-hide task success confirmation after 3 seconds.
   useEffect(() => {
     if (!taskSuccessMessage) return undefined
@@ -106,9 +144,12 @@ function HomePage({ activeSection }) {
     return () => clearTimeout(timer)
   }, [taskSuccessMessage])
 
+  // Auto-hide habit success confirmation after 3 seconds.
   useEffect(() => {
-    saveHabitsToStorage(habits)
-  }, [habits])
+    if (!habitSuccessMessage) return undefined
+    const timer = setTimeout(() => setHabitSuccessMessage(''), 3000)
+    return () => clearTimeout(timer)
+  }, [habitSuccessMessage])
 
   useEffect(() => {
     saveGoalsToStorage(goals)
@@ -127,6 +168,7 @@ function HomePage({ activeSection }) {
     setActivities((prev) => [newEntry, ...prev])
   }
 
+  /* Task Busy & Feedback Helpers */
   function markTaskBusy(taskId) {
     setPendingTaskIds((prev) =>
       prev.includes(taskId) ? prev : [...prev, taskId],
@@ -142,6 +184,23 @@ function HomePage({ activeSection }) {
     setTaskSuccessMessage(message)
   }
 
+  /* Habit Busy & Feedback Helpers */
+  function markHabitBusy(habitId) {
+    setPendingHabitIds((prev) =>
+      prev.includes(habitId) ? prev : [...prev, habitId],
+    )
+  }
+
+  function clearHabitBusy(habitId) {
+    setPendingHabitIds((prev) => prev.filter((id) => id !== habitId))
+  }
+
+  function showHabitSuccess(message) {
+    setHabitsError('')
+    setHabitSuccessMessage(message)
+  }
+
+  /* Task Handlers (Flask + SQLite) */
   async function handleRetryLoadTasks() {
     setIsTasksLoading(true)
     setTasksError('')
@@ -157,7 +216,6 @@ function HomePage({ activeSection }) {
     }
   }
 
-  // POST /api/tasks -> save a new task in SQLite and prepend the returned record.
   async function handleAddTask(taskData) {
     try {
       const data = await createTaskApi(taskData)
@@ -177,7 +235,6 @@ function HomePage({ activeSection }) {
     }
   }
 
-  // PUT /api/tasks/<id> -> update task details in SQLite and refresh state.
   async function handleEditTask(taskId, updatedFields) {
     if (pendingTaskIds.includes(taskId)) {
       return { ok: false, error: 'Task update is already in progress.' }
@@ -201,7 +258,6 @@ function HomePage({ activeSection }) {
     }
   }
 
-  // PUT /api/tasks/<id> -> toggle completion status while blocking duplicate clicks.
   async function handleToggleTask(taskId) {
     if (pendingTaskIds.includes(taskId)) return
 
@@ -234,7 +290,6 @@ function HomePage({ activeSection }) {
     }
   }
 
-  // DELETE /api/tasks/<id> -> remove task from SQLite and update state on success.
   async function handleDeleteTask(taskId) {
     if (pendingTaskIds.includes(taskId)) {
       return { ok: false, error: 'Delete is already in progress.' }
@@ -260,59 +315,118 @@ function HomePage({ activeSection }) {
     }
   }
 
-  /* Habit Handlers (localStorage - unchanged) */
-  function handleAddHabit(habitData) {
-    const newHabit = normalizeHabit({
-      id: Date.now(),
-      ...habitData,
-      completedDates: [],
-    })
-    setHabits((prev) => [newHabit, ...prev])
-    pushActivity(
-      'habit',
-      'Habit created',
-      `Added "${newHabit.name}" (${newHabit.category})`,
-    )
-  }
-
-  function handleEditHabit(habitId, updatedFields) {
-    const target = habits.find((habit) => habit.id === habitId)
-    if (!target) return
-
-    const updatedHabit = normalizeHabit({ ...target, ...updatedFields })
-    setHabits((prev) =>
-      prev.map((habit) => (habit.id === habitId ? updatedHabit : habit)),
-    )
-    pushActivity('habit', 'Habit updated', `Updated "${updatedHabit.name}"`)
-  }
-
-  function handleDeleteHabit(habitId) {
-    const target = habits.find((habit) => habit.id === habitId)
-    setHabits((prev) => prev.filter((habit) => habit.id !== habitId))
-
-    if (target) {
-      pushActivity('habit', 'Habit deleted', `Removed "${target.name}"`)
+  /* Habit Handlers (Flask + SQLite) */
+  async function handleRetryLoadHabits() {
+    setIsHabitsLoading(true)
+    setHabitsError('')
+    try {
+      const data = await fetchHabitsApi()
+      const list = Array.isArray(data?.habits) ? data.habits : []
+      setHabits(list.map((habit) => normalizeHabit(habit)))
+    } catch (err) {
+      setHabitsError(
+        err.message || 'Failed to load habits from the Flask backend.',
+      )
+    } finally {
+      setIsHabitsLoading(false)
     }
   }
 
-  function handleCompleteHabitForDate(habitId, dateKey) {
+  // POST /api/habits -> create a habit in SQLite and prepend returned record.
+  async function handleAddHabit(habitData) {
+    try {
+      const data = await createHabitApi(habitData)
+      const createdHabit = normalizeHabit(data.habit)
+      setHabits((prev) => [createdHabit, ...prev])
+      pushActivity(
+        'habit',
+        'Habit created',
+        `Added "${createdHabit.name}" (${createdHabit.category})`,
+      )
+      showHabitSuccess('Habit saved to SQLite.')
+      return { ok: true }
+    } catch (err) {
+      const message = err.message || 'Could not save habit to the server.'
+      setHabitsError(message)
+      return { ok: false, error: message }
+    }
+  }
+
+  // PUT /api/habits/<id> -> update habit name, description, or category in SQLite.
+  async function handleEditHabit(habitId, updatedFields) {
+    if (pendingHabitIds.includes(habitId)) {
+      return { ok: false, error: 'Habit update is already in progress.' }
+    }
+
+    markHabitBusy(habitId)
+    try {
+      const data = await updateHabitApi(habitId, updatedFields)
+      const updatedHabit = normalizeHabit(data.habit)
+      setHabits((prev) =>
+        prev.map((habit) => (habit.id === habitId ? updatedHabit : habit)),
+      )
+      pushActivity('habit', 'Habit updated', `Updated "${updatedHabit.name}"`)
+      showHabitSuccess('Habit updated.')
+      return { ok: true }
+    } catch (err) {
+      const message = err.message || 'Could not update habit.'
+      setHabitsError(message)
+      return { ok: false, error: message }
+    } finally {
+      clearHabitBusy(habitId)
+    }
+  }
+
+  // DELETE /api/habits/<id> -> remove habit & habit_logs from SQLite.
+  async function handleDeleteHabit(habitId) {
+    if (pendingHabitIds.includes(habitId)) {
+      return { ok: false, error: 'Delete is already in progress.' }
+    }
+
     const target = habits.find((habit) => habit.id === habitId)
-    if (!target) return
+    markHabitBusy(habitId)
+    try {
+      await deleteHabitApi(habitId)
+      setHabits((prev) => prev.filter((habit) => habit.id !== habitId))
 
-    const { habit: updatedHabit, alreadyCompleted } = markHabitCompletedForDate(
-      target,
-      dateKey,
-    )
-    if (alreadyCompleted) return
+      if (target) {
+        pushActivity('habit', 'Habit deleted', `Removed "${target.name}"`)
+      }
+      showHabitSuccess('Habit deleted.')
+      return { ok: true }
+    } catch (err) {
+      const message = err.message || 'Could not delete habit.'
+      setHabitsError(message)
+      return { ok: false, error: message }
+    } finally {
+      clearHabitBusy(habitId)
+    }
+  }
 
-    setHabits((prev) =>
-      prev.map((habit) => (habit.id === habitId ? updatedHabit : habit)),
-    )
-    pushActivity(
-      'habit',
-      'Habit completed',
-      `Checked off "${updatedHabit.name}" on ${dateKey} (${updatedHabit.streakDays} day streak)`,
-    )
+  // POST /api/habits/<id>/complete -> insert unique check-in in SQLite habit_logs.
+  async function handleCompleteHabitForDate(habitId, dateKey) {
+    if (pendingHabitIds.includes(habitId)) return
+
+    markHabitBusy(habitId)
+    try {
+      const data = await completeHabitApi(habitId, dateKey)
+      const updatedHabit = normalizeHabit(data.habit)
+      setHabits((prev) =>
+        prev.map((habit) => (habit.id === habitId ? updatedHabit : habit)),
+      )
+      pushActivity(
+        'habit',
+        'Habit completed',
+        `Checked off "${updatedHabit.name}" on ${dateKey} (${updatedHabit.streakDays} day streak)`,
+      )
+      showHabitSuccess(
+        `Checked in "${updatedHabit.name}" for ${dateKey}.`,
+      )
+    } catch (err) {
+      setHabitsError(err.message || 'Could not mark habit completed.')
+    } finally {
+      clearHabitBusy(habitId)
+    }
   }
 
   /* Goal Handlers (localStorage - unchanged) */
@@ -420,13 +534,17 @@ function HomePage({ activeSection }) {
     }
   }
 
-  // Real task statistics calculated directly from SQLite tasks state.
+  // Real task & habit statistics calculated directly from SQLite backend state.
+  const todayKey = getTodayDateString()
   const totalTasks = tasks.length
   const completedTasks = tasks.filter((task) => task.completed).length
   const pendingTasks = totalTasks - completedTasks
   const activeGoals = goals.filter(
     (goal) => getGoalStatus(goal.progress) !== 'Completed',
   ).length
+
+  const habitSummary = getHabitDashboardSummary(habits, todayKey)
+  const habitWeeklyProgress = getWeeklyHabitProgress(habits, todayKey)
 
   return (
     <main className="dashboard-content">
@@ -438,6 +556,10 @@ function HomePage({ activeSection }) {
             completedTasks={completedTasks}
             pendingTasks={pendingTasks}
             activeGoals={activeGoals}
+            totalHabits={habitSummary.total}
+            completedHabitsToday={habitSummary.completedToday}
+            pendingHabitsToday={habitSummary.pending}
+            weeklyHabitPercentage={habitWeeklyProgress.percentage}
           />
         )}
 
@@ -470,6 +592,13 @@ function HomePage({ activeSection }) {
           <div className="grid-column">
             <HabitTracker
               habits={habits}
+              isLoading={isHabitsLoading}
+              error={habitsError}
+              successMessage={habitSuccessMessage}
+              pendingHabitIds={pendingHabitIds}
+              onRetry={handleRetryLoadHabits}
+              onDismissError={() => setHabitsError('')}
+              onDismissSuccess={() => setHabitSuccessMessage('')}
               onAddHabit={handleAddHabit}
               onEditHabit={handleEditHabit}
               onDeleteHabit={handleDeleteHabit}
@@ -503,6 +632,13 @@ function HomePage({ activeSection }) {
       {activeSection === 'habits' && (
         <HabitTracker
           habits={habits}
+          isLoading={isHabitsLoading}
+          error={habitsError}
+          successMessage={habitSuccessMessage}
+          pendingHabitIds={pendingHabitIds}
+          onRetry={handleRetryLoadHabits}
+          onDismissError={() => setHabitsError('')}
+          onDismissSuccess={() => setHabitSuccessMessage('')}
           onAddHabit={handleAddHabit}
           onEditHabit={handleEditHabit}
           onDeleteHabit={handleDeleteHabit}

@@ -7,14 +7,23 @@ import {
 } from '../utils/habitUtils.js'
 import ConfirmModal from './ConfirmModal.jsx'
 import HabitCard from './HabitCard.jsx'
+import HabitHistoryModal from './HabitHistoryModal.jsx'
 import HabitModal from './HabitModal.jsx'
 import HabitStats from './HabitStats.jsx'
 
 /**
- * Full Habit Tracker module supporting CRUD, date-wise tracking, streaks, and weekly progress.
+ * Full Habit Tracker module connected to Flask + SQLite via props from HomePage.
+ * Supports CRUD, duplicate-safe daily check-ins, streaks, Monday-Sunday progress, and history view.
  */
 function HabitTracker({
   habits,
+  isLoading = false,
+  error = '',
+  successMessage = '',
+  pendingHabitIds = [],
+  onRetry,
+  onDismissError,
+  onDismissSuccess,
   onAddHabit,
   onEditHabit,
   onDeleteHabit,
@@ -26,7 +35,14 @@ function HabitTracker({
 
   const [isHabitModalOpen, setIsHabitModalOpen] = useState(false)
   const [editingHabit, setEditingHabit] = useState(null)
+  const [isSubmittingHabit, setIsSubmittingHabit] = useState(false)
+  const [modalError, setModalError] = useState('')
+
+  const [historyHabit, setHistoryHabit] = useState(null)
+
   const [habitPendingDelete, setHabitPendingDelete] = useState(null)
+  const [isDeletingHabit, setIsDeletingHabit] = useState(false)
+  const [deleteError, setDeleteError] = useState('')
 
   const weeklyProgress = getWeeklyHabitProgress(habits, todayKey)
 
@@ -37,32 +53,68 @@ function HabitTracker({
 
   function openAddModal() {
     setEditingHabit(null)
+    setModalError('')
     setIsHabitModalOpen(true)
   }
 
   function openEditModal(habit) {
     setEditingHabit(habit)
+    setModalError('')
     setIsHabitModalOpen(true)
   }
 
   function closeHabitModal() {
+    if (isSubmittingHabit) return
     setIsHabitModalOpen(false)
     setEditingHabit(null)
+    setModalError('')
   }
 
-  function handleSaveHabit(formData) {
-    if (editingHabit) {
-      onEditHabit(editingHabit.id, formData)
-    } else {
-      onAddHabit(formData)
+  async function handleSaveHabit(formData) {
+    if (isSubmittingHabit) return
+
+    setIsSubmittingHabit(true)
+    setModalError('')
+    try {
+      const result = editingHabit
+        ? await onEditHabit(editingHabit.id, formData)
+        : await onAddHabit(formData)
+
+      if (result && result.ok === false) {
+        setModalError(result.error || 'Could not save habit. Please try again.')
+        return
+      }
+
+      setIsHabitModalOpen(false)
+      setEditingHabit(null)
+    } finally {
+      setIsSubmittingHabit(false)
     }
-    closeHabitModal()
   }
 
-  function handleConfirmDelete() {
-    if (!habitPendingDelete) return
-    onDeleteHabit(habitPendingDelete.id)
+  function closeDeleteModal() {
+    if (isDeletingHabit) return
     setHabitPendingDelete(null)
+    setDeleteError('')
+  }
+
+  async function handleConfirmDelete() {
+    if (!habitPendingDelete || isDeletingHabit) return
+
+    setIsDeletingHabit(true)
+    setDeleteError('')
+    try {
+      const result = await onDeleteHabit(habitPendingDelete.id)
+      if (result && result.ok === false) {
+        setDeleteError(
+          result.error || 'Could not delete habit. Please try again.',
+        )
+        return
+      }
+      setHabitPendingDelete(null)
+    } finally {
+      setIsDeletingHabit(false)
+    }
   }
 
   return (
@@ -71,15 +123,69 @@ function HabitTracker({
         <div>
           <h2 className="card-title">Habit tracker</h2>
           <p className="card-subtitle">
-            Daily check-ins, consecutive streaks, and weekly consistency
+            Synced with Flask &amp; SQLite — daily check-ins, streaks, and
+            weekly progress
           </p>
         </div>
 
-        <button type="button" className="btn-primary" onClick={openAddModal}>
+        <button
+          type="button"
+          className="btn-primary"
+          onClick={openAddModal}
+          disabled={isLoading || isSubmittingHabit}
+        >
           <Plus size={16} strokeWidth={1.5} />
           <span>Add habit</span>
         </button>
       </div>
+
+      {isLoading && (
+        <div className="feedback-banner banner-loading task-banner" role="status">
+          <span>Loading habits from Flask database...</span>
+        </div>
+      )}
+
+      {error && (
+        <div className="feedback-banner banner-error task-banner" role="alert">
+          <span>{error}</span>
+          <div className="banner-actions">
+            {onRetry && (
+              <button
+                type="button"
+                className="banner-btn"
+                onClick={onRetry}
+                disabled={isLoading}
+              >
+                Retry
+              </button>
+            )}
+            {onDismissError && (
+              <button
+                type="button"
+                className="banner-btn"
+                onClick={onDismissError}
+              >
+                Dismiss
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {successMessage && (
+        <div className="feedback-banner banner-success task-banner" role="status">
+          <span>{successMessage}</span>
+          {onDismissSuccess && (
+            <button
+              type="button"
+              className="banner-btn"
+              onClick={onDismissSuccess}
+            >
+              Dismiss
+            </button>
+          )}
+        </div>
+      )}
 
       <HabitStats habits={habits} selectedDate={selectedDate} />
 
@@ -153,9 +259,17 @@ function HabitTracker({
         </select>
       </div>
 
-      {habits.length === 0 ? (
+      {isLoading && habits.length === 0 ? (
         <div className="empty-state">
-          <p>No habits yet. Use Add habit to start tracking a daily routine.</p>
+          <p>Fetching your habits...</p>
+        </div>
+      ) : habits.length === 0 ? (
+        <div className="empty-state">
+          <p>
+            {error
+              ? 'Unable to load habits right now. Check the Flask server and click Retry.'
+              : 'No habits yet. Use Add habit to start tracking a daily routine.'}
+          </p>
         </div>
       ) : filteredHabits.length === 0 ? (
         <div className="empty-state">
@@ -176,9 +290,14 @@ function HabitTracker({
               habit={habit}
               selectedDate={selectedDate}
               weekDates={weeklyProgress.weekDates}
+              isBusy={pendingHabitIds.includes(habit.id)}
               onCompleteForDate={onCompleteHabitForDate}
+              onViewHistory={setHistoryHabit}
               onEdit={openEditModal}
-              onRequestDelete={setHabitPendingDelete}
+              onRequestDelete={(item) => {
+                setDeleteError('')
+                setHabitPendingDelete(item)
+              }}
             />
           ))}
         </ul>
@@ -188,8 +307,17 @@ function HabitTracker({
         <HabitModal
           key={editingHabit ? editingHabit.id : 'new-habit'}
           initialHabit={editingHabit}
+          isSubmitting={isSubmittingHabit}
+          submitError={modalError}
           onSave={handleSaveHabit}
           onClose={closeHabitModal}
+        />
+      )}
+
+      {historyHabit && (
+        <HabitHistoryModal
+          habit={historyHabit}
+          onClose={() => setHistoryHabit(null)}
         />
       )}
 
@@ -197,9 +325,11 @@ function HabitTracker({
         <ConfirmModal
           title="Delete habit"
           message={`Delete "${habitPendingDelete.name}"? Its streak history will be removed.`}
-          confirmLabel="Delete habit"
+          confirmLabel={isDeletingHabit ? 'Deleting...' : 'Delete habit'}
+          isConfirming={isDeletingHabit}
+          error={deleteError}
           onConfirm={handleConfirmDelete}
-          onCancel={() => setHabitPendingDelete(null)}
+          onCancel={closeDeleteModal}
         />
       )}
     </section>

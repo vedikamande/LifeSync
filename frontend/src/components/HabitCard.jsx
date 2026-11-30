@@ -1,19 +1,25 @@
-import { Check, Flame, Pencil, Trash2 } from 'lucide-react'
+import { Check, Flame, History, Pencil, Trash2 } from 'lucide-react'
 import { isHabitCompletedOnDate } from '../utils/habitUtils.js'
 
 /**
- * Individual habit card with duplicate-safe daily check-in, streak counter, weekly dots, and edit/delete.
+ * Individual habit card with duplicate-safe daily check-in, streak counter,
+ * total completed days, weekly Monday-Sunday dots, history modal trigger, and edit/delete.
  */
 function HabitCard({
   habit,
   selectedDate,
   weekDates,
+  isBusy = false,
   onCompleteForDate,
+  onViewHistory,
   onEdit,
   onRequestDelete,
 }) {
   const isCompletedForDate = isHabitCompletedOnDate(habit, selectedDate)
   const categoryKey = String(habit.category || 'Personal').toLowerCase()
+  const totalCompletedDays = Array.isArray(habit.completedDates)
+    ? habit.completedDates.length
+    : 0
 
   return (
     <li className={`habit-card ${isCompletedForDate ? 'completed' : ''}`}>
@@ -22,7 +28,7 @@ function HabitCard({
           type="button"
           className={`check-btn ${isCompletedForDate ? 'checked' : ''}`}
           onClick={() => onCompleteForDate(habit.id, selectedDate)}
-          disabled={isCompletedForDate}
+          disabled={isCompletedForDate || isBusy}
           title={
             isCompletedForDate
               ? 'Already checked in for this date'
@@ -60,6 +66,11 @@ function HabitCard({
               <span>{habit.streakDays || 0} day streak</span>
             </span>
 
+            <span className="habit-category-badge">
+              {totalCompletedDays}{' '}
+              {totalCompletedDays === 1 ? 'day total' : 'days total'}
+            </span>
+
             <span
               className={`habit-status ${isCompletedForDate ? 'done' : 'pending'}`}
             >
@@ -72,7 +83,19 @@ function HabitCard({
           <button
             type="button"
             className="action-btn"
+            onClick={() => onViewHistory(habit)}
+            disabled={isBusy}
+            aria-label={`View history for ${habit.name}`}
+            title="View completion history"
+          >
+            <History size={16} strokeWidth={1.5} />
+          </button>
+
+          <button
+            type="button"
+            className="action-btn"
             onClick={() => onEdit(habit)}
+            disabled={isBusy}
             aria-label={`Edit ${habit.name}`}
             title="Edit habit"
           >
@@ -83,6 +106,7 @@ function HabitCard({
             type="button"
             className="action-btn action-btn-danger"
             onClick={() => onRequestDelete(habit)}
+            disabled={isBusy}
             aria-label={`Delete ${habit.name}`}
             title="Delete habit"
           >
